@@ -88,7 +88,9 @@ def thinking_loop(
     if wolfram_app_id:
         tools.append("wolfram: Query Wolfram Alpha for precise mathematical, scientific, and factual computations")
         
-    if jina_api_key:
+    if os.environ.get("MONID_API_KEY"):
+        tools.append("get_webpage_content: Retrieve detailed content from specific webpages using Monid. Use this when you want to read the full content of a webpage")
+    elif jina_api_key:
         tools.append("get_webpage_content: Retrieve detailed content from specific webpages using Jina API. Use this when you want to read the full content of a webpage")
         
     tools_description = "You have access to these tools:\n" + "\n".join(f"{i+1}. {tool}" for i, tool in enumerate(tools))
@@ -586,13 +588,18 @@ def complete_reasoning_task(
                 }
             })
 
-        # Add Jina tool if jina_api_key is provided
-        if jina_api_key:
+        # Add the webpage tool when a provider key is available
+        monid_enabled = bool(os.environ.get("MONID_API_KEY"))
+        if monid_enabled or jina_api_key:
             thinking_tools.append({
                 "type": "function",
                 "function": {
                     "name": "get_webpage_content",
-                    "description": "Retrieve the content of a webpage using Jina API. Useful for reading detailed content from search results or specific URLs.",
+                    "description": (
+                        "Retrieve the content of a webpage using "
+                        f"{'Monid' if monid_enabled else 'Jina API'}. "
+                        "Useful for reading detailed content from search results or specific URLs."
+                    ),
                     "parameters": {
                         "type": "object",
                         "properties": {
