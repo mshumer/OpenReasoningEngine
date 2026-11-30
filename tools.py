@@ -6,6 +6,7 @@ from io import StringIO
 import traceback
 from contextlib import redirect_stdout, redirect_stderr
 import json
+import time
 import wolframalpha
 import numpy as np
 import pandas as pd
@@ -202,6 +203,54 @@ def wolfram(
     except Exception as e:
         return f"Error querying Wolfram Alpha: {str(e)}"
 
+MONID_API_URL = "https://api.monid.ai"
+MONID_TOKEN_BUDGET = 100_000
+MONID_WEBPAGE_TIMEOUT = 10
+
+
+def _get_monid_webpage_content(url: str, api_key: str) -> str:
+    headers = {"Authorization": f"Bearer {api_key}"}
+    payload = {
+        "provider": "litescrape",
+        "endpoint": "/web/fetch",
+        "input": {
+            "queryParams": {"timeout": MONID_WEBPAGE_TIMEOUT},
+            "body": {
+                "url": url,
+                "respond_with": "markdown",
+                "token_budget": MONID_TOKEN_BUDGET,
+            },
+        },
+    }
+    deadline = time.monotonic() + MONID_WEBPAGE_TIMEOUT
+    response = requests.post(
+        f"{MONID_API_URL}/v1/run",
+        headers={**headers, "Content-Type": "application/json; charset=utf-8"},
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        timeout=MONID_WEBPAGE_TIMEOUT,
+    )
+    response.raise_for_status()
+    run = response.json()
+    if response.status_code == 202:
+        run_url = f"{MONID_API_URL}/v1/runs/{quote(run['runId'], safe='')}"
+        terminal = ("COMPLETED", "FAILED", "TIMED_OUT", "STOPPED", "BLOCKED")
+        while run.get("status") not in terminal:
+            time.sleep(min(2, max(0, deadline - time.monotonic())))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout("Monid run timed out")
+            response = requests.get(run_url, headers=headers, timeout=remaining)
+            response.raise_for_status()
+            run = response.json()
+
+    if run.get("status") not in (None, "COMPLETED"):
+        raise requests.RequestException(f"Monid run {run['status']}")
+    status = (run.get("providerResponse") or {}).get("httpStatus", 200)
+    if status >= 400:
+        return f"Failed to retrieve content. Status code: {status}"
+    return run["output"]["content"]
+
+
 def get_webpage_content(url: str, jina_api_key: str = None) -> str:
     """
     Retrieve webpage content using Jina API.
@@ -213,6 +262,12 @@ def get_webpage_content(url: str, jina_api_key: str = None) -> str:
     Returns:
         str: The webpage content or error message
     """
+    if monid_api_key := os.environ.get("MONID_API_KEY"):
+        try:
+            return _get_monid_webpage_content(url, monid_api_key)
+        except (requests.RequestException, KeyError, TypeError) as e:
+            return f"Error fetching webpage content: {str(e)}"
+
     if not jina_api_key:
         return "Error: Jina API key not provided"
         
@@ -253,8 +308,8 @@ def execute_tool(
         "wolfram": wolfram,
     }
     
-    # Only add get_webpage_content tool if Jina API key is provided
-    if jina_api_key:
+    # Add the webpage tool when a provider key is available
+    if os.environ.get("MONID_API_KEY") or jina_api_key:
         tools["get_webpage_content"] = get_webpage_content
 
     if tool_name not in tools:

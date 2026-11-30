@@ -85,6 +85,12 @@ COHERE_API_KEY="your_cohere_key_here"  # Optional
 source .env
 ```
 
+### Using Monid (optional)
+
+Set `MONID_API_KEY` in your environment or `.env` to fetch webpage Markdown through Litescrape via Monid.
+This path works without a Jina Reader key and uses one API key, pay per call.
+See the [Monid docs](https://docs.monid.ai).
+
 ---
 
 ## 🛠️ Usage
